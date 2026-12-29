@@ -250,8 +250,10 @@ def rating_dashboard(request, challenge_id):
         has_final=True,
     ).annotate(
         author_count=md.Count('users', distinct=True),
-        ratings_count=md.Count('rating'),
-        ratings_nw=md.Count('rating', nonworking=True),
+        ratings_count=md.Count('rating', distinct=True),
+        ratings_nw=md.Count(
+            'rating', filter=md.Q(rating__nonworking=True), distinct=True,
+        ),
     ).select_related('user').prefetch_related(
         md.Prefetch(
             'entryaward_set',

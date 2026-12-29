@@ -5,13 +5,17 @@ from __future__ import annotations
 import io
 import os
 import tempfile
+from datetime import date, timedelta
+
 from PIL import Image
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 
-from pyweek.challenge.models import Award, Challenge, DiaryEntry, EntryAward, File, Option, Poll, Response
+from pyweek.challenge.models import (
+    Award, Challenge, DiaryEntry, Entry, EntryAward, File, Option, Poll, Rating, Response,
+)
 from pyweek.challenge.views.poll import handle_votes, render_fields
 
 
@@ -263,6 +267,36 @@ class ChallengeSmokeTests(TestCase):
     def test_rating_dashboard_forbidden_when_anonymous(self) -> None:
         """Rating dashboard rejects anonymous users."""
         self._assert_status("/99/rating-dashboard", expected=403)
+
+    def test_rating_dashboard_nonworking_percentage(self) -> None:
+        """Three non-working ratings out of five should show 60% for a team."""
+        today = date.today()
+        Challenge.objects.filter(pk=99).update(
+            start=today - timedelta(days=10), end=today - timedelta(days=3),
+        )
+        entry = Entry.objects.get(pk="smoke-entry")
+        entry.has_final = True
+        entry.save(update_fields=["has_final"])
+        entry.users.add(User.objects.create_user("teammate"))
+
+        # Judges need a final entry of their own to access the dashboard.
+        judge = User.objects.get(username="smoke_judge")
+        own_entry = Entry.objects.create(
+            name="judge-entry", title="Judge Team", challenge_id=99, user=judge, has_final=True,
+        )
+        own_entry.users.add(judge)
+        Rating.objects.create(entry=entry, user=judge, nonworking=True, disqualify=False)
+        for i, nonworking in enumerate([True, True, False, False]):
+            Rating.objects.create(
+                entry=entry, user=User.objects.create_user(f"rater{i}"),
+                nonworking=nonworking, disqualify=False,
+            )
+
+        self._login("smoke_judge")
+        response = self.client.get("/99/rating-dashboard")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["not_working"][0]["nw_pct"], 60)
+        self.assertEqual(response.context["yours"][0]["nw_pct"], 0)
 
     def test_owner_can_view_entry_upload_page(self) -> None:
         """Entry members can open the upload form."""
